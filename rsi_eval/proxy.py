@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import ast
 import json
+from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 import threading
@@ -270,8 +271,9 @@ class MeteringProxy:
             # split_n：线路不接受一次请求要多个回复（n > 1）时，拆成 n 次单回复请求再拼回去
             body.pop("n")
             merged, usage = None, {"prompt_tokens": 0, "completion_tokens": 0}
-            for i in range(n):
-                code, raw, ctype = self._post(url, body, hdr, **kw)
+            with ThreadPoolExecutor(max_workers=n) as pool:  # 几次请求一起发：串行的话一道题要等 n 倍的时间
+                replies = list(pool.map(lambda _: self._post(url, body, hdr, **kw), range(n)))
+            for i, (code, raw, ctype) in enumerate(replies):
                 if code != 200:
                     return code, raw, ctype
                 out = json.loads(raw)
