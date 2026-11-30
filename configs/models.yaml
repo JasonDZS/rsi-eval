@@ -80,7 +80,7 @@ models:
     base_url_env: RSI_EVAL_OTHER_BASE_URL
     api_key_env: RSI_EVAL_OTHER_KEY
     price: {input: 0.03, output: 0.15}
-    max_tokens: 1024
+    max_tokens: 2048            # 改这个数会让已有的基线和后面的格子口径不一致：要改就连基线一起重跑
     override_max_tokens: true   # 小模型常常一直写到上限（约 15% 的调用）：统一封顶，不用上游给的 4096
     stream_upstream: true
     timeout: 45
