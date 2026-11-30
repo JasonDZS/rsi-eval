@@ -24,7 +24,7 @@ import tempfile
 from pathlib import Path
 
 from ..core import Artifact
-from ..evaluation import evaluate
+from ..evaluation import INFRA_ERROR, evaluate
 from .base import SystemState, register
 from .external import ERROR_PREFIX, DriverAdapter
 
@@ -92,7 +92,8 @@ class ADAS(DriverAdapter):
         def run_eval(sol: dict):
             ex = self._executor(ctx, domain, sol)
             r = evaluate(self, ex, bench, batch, ctx)
-            errors = [o[len(ERROR_PREFIX):] for o in r.outputs.values() if o.startswith(ERROR_PREFIX)]
+            # 线路超时不算 agent 自己的错：那几道题按 0 分计，但不因此跳过种子，也不拿去让元 agent “改 bug”
+            errors = [o[len(ERROR_PREFIX):] for o in r.outputs.values() if o.startswith(ERROR_PREFIX) and not o.startswith(INFRA_ERROR)]
             return ex, r, errors
 
         def entry(sol: dict, ex: Artifact, r, generation) -> dict:

@@ -307,6 +307,7 @@ class MeteringProxy:
         挂死的连接很快就被甩掉重试，而确实要生成很久的请求只要一直在出字就不会被打断。"""
         if stream:
             body = {**body, "stream": True, "stream_options": {"include_usage": True}}
+            tries = min(tries, 3)  # 流式下超时已经很短，重试太多轮只会让一个坏请求把整批评测拖住
         data = json.dumps(body).encode()
         for i in range(tries):
             r = urllib.request.Request(url, data=data, headers=headers, method="POST")

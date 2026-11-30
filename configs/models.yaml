@@ -71,7 +71,7 @@ models:
     price: {input: 0.425, output: 2.55}
     max_tokens: 8192
     stream_upstream: true       # 向上游要流式输出再拼回来：timeout 变成“多久没收到新内容”，挂死的连接很快重试
-    timeout: 90
+    timeout: 45
     split_n: true
   # 价格取 pricepertoken.com 上的标价（非思考版，只有这一处来源），估算。
   qwen3.5-4b:
@@ -80,10 +80,10 @@ models:
     base_url_env: RSI_EVAL_OTHER_BASE_URL
     api_key_env: RSI_EVAL_OTHER_KEY
     price: {input: 0.03, output: 0.15}
-    max_tokens: 2048
-    override_max_tokens: true   # 小模型偶尔会一直写下去：统一封顶，不用上游给的 4096
+    max_tokens: 1024
+    override_max_tokens: true   # 小模型常常一直写到上限（约 15% 的调用）：统一封顶，不用上游给的 4096
     stream_upstream: true
-    timeout: 90
+    timeout: 45
     split_n: true               # 这条线路有时对 n > 1 返回 400（“n must be 1”）：拆成多次单回复请求
     # 默认思考模式下一道算术题要想两千多个 token，常常把上限用完还没给答案。实测 4B 上只有这种写法能关掉
     # （27B 上有效的是顶层 enable_thinking: false，正好相反）。
