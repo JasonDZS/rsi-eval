@@ -1,0 +1,16 @@
+# 线路探测：配置 F 在 GSM8K 的 100 道报告题上跑两个框架的基线（约 200 次执行模型调用，几美分），
+# 只为量出这条线路现在每分钟能完成多少次调用、有多少次被代理截断。结果不计入正式结论。
+name: probe_f
+tier: minimal
+model_config: F
+hard_cap_usd: 2
+require_frozen_protocol: false
+max_workers: 8
+params: {repeats: 1}
+benchmark_overrides:
+  gsm8k: {sizes: {search: 8, select: 8, report: 100}}
+groups:
+  - frameworks: [godel_agent, adas]
+    evolve_benchmarks: [gsm8k]
+    unseen_benchmarks: []
+    experiments: [E1]

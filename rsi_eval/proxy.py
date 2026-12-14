@@ -265,7 +265,7 @@ class MeteringProxy:
                     refused = is_refusal(body)
                     proxy.calls[role] = proxy.calls.get(role, 0) + 1
                     proxy.refusals[role] = proxy.refusals.get(role, 0) + int(refused)
-                    proxy.ctx.meter.charge(proxy.ctx.phase, role, proxy.ctx.roles.get(role, req.get("model", "?")), usage, proxy.ctx.price_usd(role, usage), refusal=refused)
+                    proxy.ctx.meter.charge(proxy.ctx.phase, role, proxy.ctx.roles.get(role, req.get("model", "?")), usage, proxy.ctx.price_usd(role, usage), refusal=refused, truncated=b'"rsi_eval_truncated": true' in body)
                 self._send(code, body, ctype)
 
         self.server = ThreadingHTTPServer((host, port), H)
