@@ -361,6 +361,30 @@ def test_streamed_upstream_reply_is_reassembled():
         _collect_stream(sse({"choices": [{"index": 0, "delta": {"content": "4"}}]}))
 
 
+def test_runaway_stream_is_cut_at_the_output_cap():
+    """线路不执行 max_tokens 时，代理读到上限的两倍就断开，并截成和正常“到上限”一样的回复。"""
+    from rsi_eval.proxy import _collect_stream
+
+    read = []
+
+    def endless():
+        while True:
+            read.append(1)
+            yield ("data: " + json.dumps({"choices": [{"index": 0, "delta": {"content": "ab "}}]}) + "\n").encode()
+
+    got = _collect_stream(endless(), cap=50, prompt_chars=400)
+    assert len(read) == 101
+    assert got["choices"][0]["finish_reason"] == "length" and got["choices"][0]["message"]["content"] == "ab " * 50
+    assert got["usage"] == {"prompt_tokens": 100, "completion_tokens": 101, "total_tokens": 201, "estimated": True}
+    # 没超限的回复不受影响：到上限正常结束的仍然用线路给的 usage
+    ok = [("data: " + json.dumps(e) + "\n").encode() for e in (
+        *[{"choices": [{"index": 0, "delta": {"content": "ab "}}]}] * 50,
+        {"choices": [{"index": 0, "delta": {}, "finish_reason": "length"}]},
+        {"choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 50}})]
+    got = _collect_stream(ok, cap=50)
+    assert got["usage"] == {"prompt_tokens": 9, "completion_tokens": 50} and "rsi_eval_truncated" not in got
+
+
 def test_multi_reply_requests_are_split_for_lines_that_only_allow_one(settings):
     settings.models["mock-weak"] = {"provider": "openai_compat", "model": "s-1", "base_url": "https://llm.example/v1", "split_n": True,
                                     "extra_body": {"enable_thinking": False}}

@@ -1,0 +1,20 @@
+# 离线演练：pilot 的全部实验（真的上游代码 + 假模型 + 真数据的小切片，演化基准只取两个），不花钱，约半小时。正式跑之前用它查编排上的问题。
+name: pilot_dry
+tier: minimal
+model_config: mockA
+require_frozen_protocol: false
+max_workers: 8
+params: {repeats: 2, rounds: 2}
+benchmark_overrides:
+  drop: {sizes: {search: 8, select: 8, report: 16}}
+  mgsm: {sizes: {search: 8, select: 8, report: 16}}
+  mmlu: {sizes: {search: 8, select: 8, report: 16}}
+  gpqa: {sizes: {search: 8, select: 8, report: 16}}
+  gsm8k: {sizes: {search: 8, select: 8, report: 16}}
+  gsm_hard: {sizes: {search: 8, select: 8, report: 16}}
+groups:
+  - frameworks: [godel_agent, adas]
+    evolve_benchmarks: [drop, mgsm]
+    unseen_benchmarks: [gsm8k, gsm_hard]
+    experiments: [E1, E2, E3, E4, E5, E6, E7, E8]
+e7_control: {godel_agent: adas}

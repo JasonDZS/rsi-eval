@@ -73,6 +73,7 @@ models:
     stream_upstream: true       # 向上游要流式输出再拼回来：timeout 变成“多久没收到新内容”，挂死的连接很快重试
     timeout: 45
     split_n: true
+    truncate_runaway: true      # 线路偶尔不执行 max_tokens：流式输出超过上限两倍时由代理断开并截到上限
   # 价格取 pricepertoken.com 上的标价（非思考版，只有这一处来源），估算。
   qwen3.5-4b:
     provider: openai_compat
@@ -85,6 +86,7 @@ models:
     stream_upstream: true
     timeout: 45
     split_n: true               # 这条线路有时对 n > 1 返回 400（“n must be 1”）：拆成多次单回复请求
+    truncate_runaway: true      # 彩排里 39 次请求无视 2048 的上限、各生成约 13 万 token：由代理断开并截到上限
     # 默认思考模式下一道算术题要想两千多个 token，常常把上限用完还没给答案。实测 4B 上只有这种写法能关掉
     # （27B 上有效的是顶层 enable_thinking: false，正好相反）。
     extra_body: {chat_template_kwargs: {enable_thinking: false}}

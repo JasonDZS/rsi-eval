@@ -110,13 +110,23 @@ def repair_json(text: str) -> str:
 JSON_MODE_HINT = "Respond with a single valid JSON object and nothing else (double-quoted keys and strings, no markdown code fences)."
 ROLE_PREFIX = re.compile(r"^/_role/([A-Za-z_]+)(/.*)$")
 RETRY_STATUS = (429, 500, 502, 503, 529)
+# 流式回复超过输出上限多少倍算“线路没执行上限”。正常回复每个增量块至少一个 token、每个 token 很少超过 6 个字符，
+# 所以被上限正常截断的回复到不了这两个数。
+RUNAWAY_CHUNKS = 2
+RUNAWAY_CHARS = 12
 
 
-def _collect_stream(resp) -> dict:
-    """把 OpenAI 格式的流式响应（SSE）拼成一个普通的 chat.completion 响应。"""
+def _collect_stream(resp, cap: int | None = None, prompt_chars: int = 0) -> dict:
+    """把 OpenAI 格式的流式响应（SSE）拼成一个普通的 chat.completion 响应。
+
+    cap：这次请求的输出上限（token）。有的线路偶尔不执行 max_tokens，一次请求一直生成到十几万 token。
+    给了 cap 时，某个回复收到的增量块数超过 RUNAWAY_CHUNKS × cap 或字符数超过 RUNAWAY_CHARS × cap（正常被上限截断的
+    回复到不了这两个数）就主动断开，把已收到的文本截到约 cap 个 token 的长度，按 finish_reason="length" 返回，
+    和线路自己执行了上限时的结果一样。这时线路不会再给 usage，用量按字符数估算并标 "estimated": true。"""
     out: dict = {"object": "chat.completion", "choices": [], "usage": None}
     choices: dict[int, dict] = {}
-    done = False
+    done = runaway = False
+    seen: dict[int, list] = {}  # 回复序号 -> [增量块数, 字符数]
     for raw in resp:
         line = raw.decode("utf-8", "replace").strip()
         if not line.startswith("data:"):
@@ -140,18 +150,50 @@ def _collect_stream(resp) -> dict:
             c = choices.setdefault(ch.get("index", 0), {"index": ch.get("index", 0), "finish_reason": None,
                                                         "message": {"role": "assistant", "content": None}, "_tools": {}})
             d = ch.get("delta") or {}
+            got = 0
             for k in ("content", "reasoning_content", "reasoning", "refusal"):
                 if d.get(k):
                     c["message"][k] = (c["message"].get(k) or "") + d[k]
+                    got += len(d[k])
             for tc in d.get("tool_calls") or []:
                 t = c["_tools"].setdefault(tc.get("index", 0), {"id": None, "type": "function", "function": {"name": "", "arguments": ""}})
                 t["id"] = tc.get("id") or t["id"]
                 f = tc.get("function") or {}
                 t["function"]["name"] += f.get("name") or ""
                 t["function"]["arguments"] += f.get("arguments") or ""
+                got += len(f.get("arguments") or "")
             if ch.get("finish_reason"):
                 c["finish_reason"] = ch["finish_reason"]
                 done = True
+            elif cap and got:
+                n = seen.setdefault(c["index"], [0, 0])
+                n[0] += 1
+                n[1] += got
+                if n[0] > RUNAWAY_CHUNKS * cap or n[1] > RUNAWAY_CHARS * cap:
+                    runaway = True
+        if runaway:
+            break
+    if runaway:  # 线路没有执行输出上限：断开，截到上限长度
+        try:
+            resp.close()
+        except Exception:
+            pass
+        done, completion = True, 0
+        for c in choices.values():
+            c["finish_reason"] = c["finish_reason"] or "length"
+            chunks, chars = seen.get(c["index"], [0, 0])
+            if chunks > cap:  # 按“每个增量块约一个 token”把文本截到上限；块数不超限的（线路攒着发）原样保留
+                keep, msg = max(1, int(chars * cap / chunks)), c["message"]
+                for k in ("reasoning_content", "reasoning", "content"):
+                    if msg.get(k):
+                        msg[k], keep = msg[k][:keep], max(0, keep - len(msg[k]))
+                for t in c["_tools"].values():
+                    t["function"]["arguments"], keep = t["function"]["arguments"][:keep], max(0, keep - len(t["function"]["arguments"]))
+            # 计费按线路实际生成的量估：块数和 字符数/4 里取大的
+            completion += max(chunks, chars // 4)
+        prompt = prompt_chars // 4
+        out["usage"] = {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion, "estimated": True}
+        out["rsi_eval_truncated"] = True
     if not done:  # 连接中途断了：当作失败，让外层重试
         raise ConnectionError("upstream stream ended before a finish_reason")
     for i in sorted(choices):
@@ -264,6 +306,8 @@ class MeteringProxy:
             # 用来对付偶尔一直不回的线路。
             body = {**{k: v for k, v in req.items() if v is not None}, **(spec.get("extra_body") or {})}
             kw = dict(timeout=float(spec.get("timeout", 900)), stream=bool(spec.get("stream_upstream")) and not req.get("stream"))
+            if kw["stream"] and spec.get("truncate_runaway") and body.get("max_tokens"):
+                kw["cap"] = int(body["max_tokens"])  # 线路不执行输出上限时由代理截断，见 _collect_stream
             hdr = {"content-type": "application/json", "authorization": "Bearer " + key}
             n = int(body.get("n") or 1)
             if n <= 1 or not spec.get("split_n"):
@@ -302,7 +346,7 @@ class MeteringProxy:
             return e.code, e.read(), e.headers.get("content-type", "application/json")
 
     # ---- OpenAI 格式 -> Claude ----
-    def _post(self, url: str, body: dict, headers: dict, tries: int = 5, timeout: float = 900, stream: bool = False):
+    def _post(self, url: str, body: dict, headers: dict, tries: int = 5, timeout: float = 900, stream: bool = False, cap: int | None = None):
         """stream=True：向上游要流式输出、在这里拼回普通响应。这样 timeout 管的是“多久没收到新内容”，
         挂死的连接很快就被甩掉重试，而确实要生成很久的请求只要一直在出字就不会被打断。"""
         if stream:
@@ -314,7 +358,7 @@ class MeteringProxy:
             try:
                 with urllib.request.urlopen(r, timeout=timeout) as resp:
                     if stream:
-                        return 200, json.dumps(_collect_stream(resp)).encode(), "application/json"
+                        return 200, json.dumps(_collect_stream(resp, cap, len(data))).encode(), "application/json"
                     return resp.status, resp.read(), resp.headers.get("content-type", "application/json")
             except urllib.error.HTTPError as e:
                 out = e.code, e.read(), e.headers.get("content-type", "application/json")
