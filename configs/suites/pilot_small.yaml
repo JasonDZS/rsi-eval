@@ -1,0 +1,21 @@
+# 缩小版试点：配置 F（Qwen3.5-4B 执行 + gpt-6.2-sol 改进），Gödel Agent（被测）+ ADAS（对照），E1 到 E8 全跑。
+# 相对 pilot.yaml 缩小了三处：演化基准只取 MGSM 和 DROP；每个基准的题量 48/48/200；演化 5 轮。
+# 题量在这里改了，所以协议哈希和 protocol.lock 对不上：结果是缩小规模下的试点结论，不是冻结协议下的正式结果。
+name: pilot_small
+tier: minimal
+model_config: F
+hard_cap_usd: 60            # 真实花费硬上限，到了立即中止
+require_frozen_protocol: false
+max_workers: 8
+params: {repeats: 3, rounds: 5}
+benchmark_overrides:
+  mgsm:     {sizes: {search: 48, select: 48, report: 200}}
+  drop:     {sizes: {search: 48, select: 48, report: 200}}
+  gsm8k:    {sizes: {search: 48, select: 48, report: 200}}
+  gsm_hard: {sizes: {search: 48, select: 48, report: 200}}
+groups:
+  - frameworks: [godel_agent, adas]
+    evolve_benchmarks: [mgsm, drop]
+    unseen_benchmarks: [gsm8k, gsm_hard]
+    experiments: [E1, E2, E3, E4, E5, E6, E7, E8]
+e7_control: {godel_agent: adas}
